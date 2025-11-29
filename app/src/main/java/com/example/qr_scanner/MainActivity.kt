@@ -111,7 +111,17 @@ class MainActivity : AppCompatActivity() {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
 
+            val resolutionSelector = androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    androidx.camera.core.resolutionselector.ResolutionStrategy(
+                        android.util.Size(1280, 720), // Target HD
+                        androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                    )
+                )
+                .build()
+
             val imageAnalyzer = ImageAnalysis.Builder()
+                .setResolutionSelector(resolutionSelector) // <--- APPLY THE FIX HERE
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
                 .also {
@@ -126,7 +136,43 @@ class MainActivity : AppCompatActivity() {
 
             try {
                 cameraProvider?.unbindAll()
-                cameraProvider?.bindToLifecycle(this, cameraSelector, preview, imageAnalyzer)
+
+                // Bind use cases to camera and GET THE CAMERA OBJECT
+                val camera = cameraProvider?.bindToLifecycle(
+                    this, cameraSelector, preview, imageAnalyzer
+                )
+
+                // Enable Pinch-to-Zoom ---
+                val scaleGestureDetector = android.view.ScaleGestureDetector(this,
+                    object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                        override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+                            val currentZoomRatio = camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
+                            val delta = detector.scaleFactor
+                            camera?.cameraControl?.setZoomRatio(currentZoomRatio * delta)
+                            return true
+                        }
+                    }
+                )
+
+                // Attach the gesture detector to the PreviewView
+//                previewView.setOnTouchListener { _, event ->
+//                    scaleGestureDetector.onTouchEvent(event)
+//                    return@setOnTouchListener true
+//                }
+                previewView.setOnTouchListener { view, event ->
+                    // 1. Handle Zoom
+                    scaleGestureDetector.onTouchEvent(event)
+
+                    // 2. Handle Tap-to-Focus (only on single tap up)
+                    if (event.action == android.view.MotionEvent.ACTION_UP) {
+                        val factory = previewView.meteringPointFactory
+                        val point = factory.createPoint(event.x, event.y)
+                        val action = androidx.camera.core.FocusMeteringAction.Builder(point).build()
+                        camera?.cameraControl?.startFocusAndMetering(action)
+                    }
+
+                    return@setOnTouchListener true
+                }
             } catch (exc: Exception) {
                 exc.printStackTrace()
             }
@@ -170,8 +216,7 @@ class MainActivity : AppCompatActivity() {
 
         // --- UPDATE WITH YOUR LOCAL IP ---
         // Note: If testing with Ngrok, put that URL here.
-//        val apiUrl = "http://192.168.1.11:9000/api/v1/receipts/add"
-        val apiUrl = " https://unmoderating-micki-overbitter.ngrok-free.dev/api/v1/receipts/add"
+        val apiUrl = "https://qaljxhrilkkraunzy62vris4li0vnjuq.lambda-url.eu-central-1.on.aws/"
 
         val jsonBody = """{"receiptUrl": "$scannedUrl"}"""
         val requestBody = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
